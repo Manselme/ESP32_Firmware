@@ -1,6 +1,6 @@
 /**
- * Configuration du Module Mère via portail WiFi (AgriFlow V2 Plug & Play).
- * Au premier démarrage : WiFi "AgriFlow-Setup" → http://192.168.4.1
+ * Configuration du Module Mère via portail WiFi (CeresAnalytics V2 Plug & Play).
+ * Au premier démarrage : WiFi "CeresAnalytics-Setup" → http://192.168.4.1
  * Formulaire : SSID + Mot de passe uniquement. ID passerelle affiché (MERE-xxxxxxxx).
  */
 #ifndef PROVISIONING_H
@@ -12,7 +12,7 @@
 #define NVS_KEY_SSID        "wifi_ssid"
 #define NVS_KEY_PASS        "wifi_pass"
 
-#define PROV_AP_SSID        "AgriFlow-Setup"
+#define PROV_AP_SSID        "CeresAnalytics-Setup"
 #define PROV_AP_PASS        "config1234"
 #define PROV_MAX_LEN        64
 

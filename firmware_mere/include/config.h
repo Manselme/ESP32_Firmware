@@ -1,5 +1,5 @@
 /**
- * Module Mère - Config AgriFlow V2 Plug & Play.
+ * Module Mère - Config CeresAnalytics V2 Plug & Play.
  * Portail : SSID + mot de passe. Firebase : gateways/MERE-{MAC}.
  * La Mère utilise la connexion anonyme (pas d'email). À activer dans Firebase Console :
  * Authentication > Sign-in method > Anonymous > Enable.

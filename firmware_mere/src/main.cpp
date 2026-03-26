@@ -1,5 +1,5 @@
 /**
- * Module Mère - Heltec WiFi LoRa 32 V3 (AgriFlow V2 Plug & Play)
+ * Module Mère - Heltec WiFi LoRa 32 V3 (CeresAnalytics V2 Plug & Play)
  * Pont Firebase <-> LoRa. Pas d'auth : gateways/MERE-{MAC}/commands|sensors|status|pumpActivity.
  */
 #define ARDUINO_heltec_wifi_32_lora_V3
@@ -420,21 +420,36 @@ void processLoraReceived() {
       break;
     }
     case LORA_TYPE_SENSOR_DATA: {
-      if (frame.payload_len >= SENSOR_DATA_PAYLOAD_LEN) {
-        SensorDataPayload s;
-        memcpy(&s, frame.payload, SENSOR_DATA_PAYLOAD_LEN);
-        Serial.printf("SENSOR from %s hum=%d bat=%d\n", champId, s.humidity, s.battery);
-        uint64_t ts = nowEpochMs();
-        String path = g_gatewayPath + "/sensors/" + String(champId);
-        Firebase.RTDB.setDouble(&fbdo, (path + "/timestamp").c_str(), (double)ts);
-        Firebase.RTDB.setFloat(&fbdo, (path + "/humidity").c_str(), (float)s.humidity / 10.0f);
-        Firebase.RTDB.setInt(&fbdo, (path + "/battery").c_str(), s.battery);
-        Firebase.RTDB.setInt(&fbdo, (path + "/tension_cb").c_str(), s.tension_cb);
-        Firebase.RTDB.setFloat(&fbdo, (path + "/humidity_10cm").c_str(), (float)s.humidity_10cm / 10.0f);
-        Firebase.RTDB.setFloat(&fbdo, (path + "/humidity_30cm").c_str(), (float)s.humidity_30cm / 10.0f);
-        String statusPath = g_gatewayPath + "/status/" + String(champId);
-        Firebase.RTDB.setDouble(&fbdo, (statusPath + "/lastSeen").c_str(), (double)ts);
+      if (frame.payload_len < 11) break;
+      SensorDataPayload s;
+      memset(&s, 0, sizeof(s));
+      {
+        size_t n = (size_t)frame.payload_len;
+        if (n > sizeof(s)) n = sizeof(s);
+        memcpy(&s, frame.payload, n);
       }
+      if (frame.payload_len < (int)sizeof(SensorDataPayload)) {
+        s.gps_fix = 0;
+        s.lat_e7 = 0;
+        s.lng_e7 = 0;
+        s.reserved_pad = 0;
+      }
+      Serial.printf("SENSOR from %s hum=%d bat=%d gps=%u\n", champId, s.humidity, s.battery,
+                    (unsigned)s.gps_fix);
+      uint64_t ts = nowEpochMs();
+      String path = g_gatewayPath + "/sensors/" + String(champId);
+      Firebase.RTDB.setDouble(&fbdo, (path + "/timestamp").c_str(), (double)ts);
+      Firebase.RTDB.setFloat(&fbdo, (path + "/humidity").c_str(), (float)s.humidity / 10.0f);
+      Firebase.RTDB.setInt(&fbdo, (path + "/battery").c_str(), s.battery);
+      Firebase.RTDB.setInt(&fbdo, (path + "/tension_cb").c_str(), s.tension_cb);
+      Firebase.RTDB.setFloat(&fbdo, (path + "/humidity_10cm").c_str(), (float)s.humidity_10cm / 10.0f);
+      Firebase.RTDB.setFloat(&fbdo, (path + "/humidity_30cm").c_str(), (float)s.humidity_30cm / 10.0f);
+      if (s.gps_fix) {
+        Firebase.RTDB.setDouble(&fbdo, (path + "/lat").c_str(), (double)s.lat_e7 / 1.0e7);
+        Firebase.RTDB.setDouble(&fbdo, (path + "/lng").c_str(), (double)s.lng_e7 / 1.0e7);
+      }
+      String statusPath = g_gatewayPath + "/status/" + String(champId);
+      Firebase.RTDB.setDouble(&fbdo, (statusPath + "/lastSeen").c_str(), (double)ts);
       break;
     }
     case LORA_TYPE_PUMP_ACTIVITY: {

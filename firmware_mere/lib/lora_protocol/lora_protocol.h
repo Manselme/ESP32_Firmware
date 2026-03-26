@@ -45,10 +45,15 @@ typedef struct __attribute__((packed)) {
   uint16_t tension_cb;
   uint16_t humidity_10cm;
   uint16_t humidity_30cm;
-  uint16_t reserved;
+  /** 1 = lat_e7/lng_e7 valides (WGS84). 0 si pas de fix GPS. */
+  uint8_t  gps_fix;
+  uint8_t  reserved_pad;
+  int32_t  lat_e7;
+  int32_t  lng_e7;
 } SensorDataPayload;
 
-#define SENSOR_DATA_PAYLOAD_LEN 11
+/** Taille trame v2 (GPS). Les anciens modules envoient 11 octets (sans GPS) — la Mère accepte les deux. */
+#define SENSOR_DATA_PAYLOAD_LEN 19
 
 /* PUMP_ACTIVITY (Pompe -> Mère): minutes + pression (centi-PSI, ex. 1234 = 12,34 PSI) */
 typedef struct __attribute__((packed)) {

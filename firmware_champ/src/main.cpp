@@ -62,9 +62,13 @@ static void drawGpsLine(int y) {
     display.drawString(0, y, buf);
   } else {
     char buf[32];
-    // Exemple: "GPS RX:1234 2s"
-    unsigned long ageS = g_lastGpsByteMs ? (millis() - g_lastGpsByteMs) / 1000UL : 999UL;
-    snprintf(buf, sizeof(buf), "GPS RX:%lu %lus", (unsigned long)g_gpsRxBytes, (unsigned long)ageS);
+    /* Jamais d'octet reçu : souvent mauvais GPIO ou GPS éteint (pas "999 secondes"). */
+    if (g_lastGpsByteMs == 0) {
+      snprintf(buf, sizeof(buf), "GPS: verif RX=46");
+    } else {
+      unsigned long ageS = (millis() - g_lastGpsByteMs) / 1000UL;
+      snprintf(buf, sizeof(buf), "GPS %lu o -%lus", (unsigned long)g_gpsRxBytes, ageS);
+    }
     display.drawString(0, y, buf);
   }
 #else

@@ -1,5 +1,5 @@
 /**
- * Provisioning : portail AgriFlow V2 – SSID + mot de passe uniquement.
+ * Provisioning : portail CeresAnalytics V2 – SSID + mot de passe uniquement.
  * Affiche l'ID passerelle (MERE-xxxxxxxx) pour saisie sur le site.
  */
 #include "provisioning.h"
@@ -33,7 +33,7 @@ static void handleRoot() {
   String gwId = getGatewayIdImpl();
   String html;
   html += "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>";
-  html += "<title>AgriFlow - Configuration</title>";
+  html += "<title>CeresAnalytics - Configuration</title>";
   html += "<style>body{background:#ffffff;color:#333333;font-family:system-ui,-apple-system,sans-serif;margin:0;padding:24px;min-height:100vh;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}";
   html += ".box{max-width:400px;width:100%;padding:32px;background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);}";
   html += "h1{font-size:1.5rem;margin:0 0 8px;}";
@@ -43,7 +43,7 @@ static void handleRoot() {
   html += "button{width:100%;margin-top:24px;padding:14px;font-size:1rem;font-weight:600;color:#fff;background:#2563eb;border:none;border-radius:10px;cursor:pointer;}";
   html += "button:hover{background:#1d4ed8;}</style></head><body>";
   html += "<div class='box'>";
-  html += "<h1>AgriFlow</h1>";
+  html += "<h1>CeresAnalytics</h1>";
   html += "<p class='gw-id'>ID de votre Passerelle : <strong>" + gwId + "</strong></p>";
   html += "<p style='font-size:0.875rem;color:#666;'>Saisissez les identifiants WiFi de votre box. Notez l'ID ci-dessus pour l'ajouter sur le site.</p>";
   html += "<form method='POST' action='/save'>";

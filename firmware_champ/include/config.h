@@ -18,12 +18,11 @@
  */
 #define GPS_BAUD     9600
 /**
- * IMPORTANT Heltec WiFi LoRa 32 V3: GPIO17/18 sont très souvent utilisés pour l’I2C OLED (SDA/SCL).
- * Si on met le GPS dessus, l’écran peut rester noir.
- * Par défaut on prend des GPIO libres et accessibles sur le header.
+ * Heltec V3 header J3 (souvent) : BN-220 TX -> GPIO46 (RX ESP), BN-220 RX -> GPIO45 (TX ESP).
+ * Adapter si votre câblage diffère.
  */
-#define GPIO_GPS_RX  48
-#define GPIO_GPS_TX  47
+#define GPIO_GPS_RX  46
+#define GPIO_GPS_TX  45
 
 /** Intervalle entre deux envois SENSOR_DATA (ms). */
 #define SENSOR_INTERVAL_MS  10000
