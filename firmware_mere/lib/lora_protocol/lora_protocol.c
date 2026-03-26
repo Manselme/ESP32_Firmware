@@ -109,8 +109,8 @@ int lora_build_pump_activity(uint8_t *buf, uint32_t dest_id, uint32_t src_id, co
   buf[8] = LORA_TYPE_PUMP_ACTIVITY;
   buf[9] = (uint8_t)(p->minutes_today & 0xff);
   buf[10] = (uint8_t)(p->minutes_today >> 8);
-  buf[11] = (uint8_t)(p->volume_deci_m3 & 0xff);
-  buf[12] = (uint8_t)(p->volume_deci_m3 >> 8);
+  buf[11] = (uint8_t)(p->pressure_centi_psi & 0xff);
+  buf[12] = (uint8_t)(p->pressure_centi_psi >> 8);
   int len = LORA_HEADER_LEN + PUMP_ACTIVITY_PAYLOAD_LEN;
   buf[len] = lora_crc8(buf, len);
   return len + 1;

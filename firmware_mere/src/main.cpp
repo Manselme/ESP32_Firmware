@@ -4,6 +4,7 @@
  */
 #define ARDUINO_heltec_wifi_32_lora_V3
 #include <Arduino.h>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <WiFi.h>
@@ -183,11 +184,33 @@ static bool formatIsoDateFromEpochMs(uint64_t epochMs, char out[11]) {
   return true;
 }
 
-uint8_t commandTypeToLora(const char* type) {
-  if (strcmp(type, "VALVE_CLOSE") == 0) return LORA_CMD_VALVE_CLOSE;
-  if (strcmp(type, "VALVE_OPEN") == 0)  return LORA_CMD_VALVE_OPEN;
-  if (strcmp(type, "PUMP_OFF") == 0)    return LORA_CMD_PUMP_OFF;
-  if (strcmp(type, "PUMP_ON") == 0)      return LORA_CMD_PUMP_ON;
+/** valveSlot: "A", "B", "AB" ou vide — sinon commande « les deux vannes » (0/1). */
+static int valveSlotKind(const char* s) {
+  if (!s || !s[0]) return 0;
+  char u0 = (char)toupper((unsigned char)s[0]);
+  char u1 = s[1] ? (char)toupper((unsigned char)s[1]) : 0;
+  if (u0 == 'A' && u1 == 'B') return 3;
+  if (u0 == 'A' && u1 == 0) return 1;
+  if (u0 == 'B' && u1 == 0) return 2;
+  return 0;
+}
+
+uint8_t commandTypeToLora(const char* type, const char* valveSlot) {
+  if (!type) return 0xFF;
+  if (strcmp(type, "PUMP_OFF") == 0) return LORA_CMD_PUMP_OFF;
+  if (strcmp(type, "PUMP_ON") == 0) return LORA_CMD_PUMP_ON;
+
+  int sk = valveSlotKind(valveSlot);
+  if (strcmp(type, "VALVE_OPEN") == 0) {
+    if (sk == 1) return LORA_CMD_VALVE_A_OPEN;
+    if (sk == 2) return LORA_CMD_VALVE_B_OPEN;
+    return LORA_CMD_VALVE_OPEN;
+  }
+  if (strcmp(type, "VALVE_CLOSE") == 0) {
+    if (sk == 1) return LORA_CMD_VALVE_A_CLOSE;
+    if (sk == 2) return LORA_CMD_VALVE_B_CLOSE;
+    return LORA_CMD_VALVE_CLOSE;
+  }
   return 0xFF;
 }
 
@@ -217,10 +240,16 @@ static void setPumpOnInRam(const String& dest, bool on) {
 
 void processPendingCommands() {
   if (!g_commandsChanged || g_gatewayPath.length() == 0 || g_hasPendingCmd) return;
-  g_commandsChanged = false;
 
   String path = g_gatewayPath + "/commands/current";
-  if (!Firebase.RTDB.getJSON(&fbdo, path.c_str()) || fbdo.dataType() != "json") return;
+  if (!Firebase.RTDB.getJSON(&fbdo, path.c_str()) || fbdo.dataType() != "json") {
+    Serial.println("commands/current: getJSON failed");
+    g_commandsChanged = false;
+    return;
+  }
+
+  g_commandsChanged = false;
+
   FirebaseJson json = fbdo.jsonObject();
   FirebaseJsonData data;
   json.get(data, "status");
@@ -233,11 +262,29 @@ void processPendingCommands() {
   String cmdId = data.stringValue;
   json.get(data, "valveSlot");
   String valveSlot = data.stringValue;
+
+  dest.trim();
+  type.trim();
+
   if (status != "pending" || type.length() == 0 || dest.length() < 10) return;
+
   uint32_t destId = parseHexFromDest(dest.c_str());
-  if (destId == 0) return;
-  uint8_t loraCmd = commandTypeToLora(type.c_str());
-  if (loraCmd == 0xFF) return;
+  if (destId == 0) {
+    Serial.printf("Command rejected: invalid dest (need POMPE-XXXXXXXX or CHAMP-XXXXXXXX): \"%s\"\n",
+      dest.c_str());
+    Firebase.RTDB.setString(&fbdo, (path + "/status").c_str(), "failed");
+    return;
+  }
+
+  uint8_t loraCmd = commandTypeToLora(type.c_str(), valveSlot.c_str());
+  if (loraCmd == 0xFF) {
+    Serial.printf("Command rejected: unknown type \"%s\"\n", type.c_str());
+    Firebase.RTDB.setString(&fbdo, (path + "/status").c_str(), "failed");
+    return;
+  }
+
+  Serial.printf("Command queued: dest=0x%08lX (%s) type=%s slot=\"%s\" lora=0x%02X\n",
+    (unsigned long)destId, dest.c_str(), type.c_str(), valveSlot.c_str(), (unsigned)loraCmd);
 
   g_hasPendingCmd = true;
   g_pendingCmd.dest = dest;
@@ -252,15 +299,19 @@ void processPendingCommands() {
 void sendPendingCommandLoRa() {
   if (!g_hasPendingCmd) return;
 
+  uint8_t loraCmd = commandTypeToLora(g_pendingCmd.type.c_str(), g_pendingCmd.valveSlot.c_str());
+  if (loraCmd == 0xFF) return;
+
   uint8_t buf[LORA_MAX_FRAME];
-  int len = lora_build_cmd(buf, g_pendingCmd.destFactoryId, LORA_DEST_BROADCAST, commandTypeToLora(g_pendingCmd.type.c_str()));
+  int len = lora_build_cmd(buf, g_pendingCmd.destFactoryId, LORA_DEST_BROADCAST, loraCmd);
   if (len <= 0) return;
 
   if (g_pendingCmd.sentAt == 0 || (millis() - g_pendingCmd.sentAt >= CMD_RETRY_MS)) {
     loraHalSend(buf, (size_t)len);
     g_pendingCmd.sentAt = millis();
     g_pendingCmd.retries++;
-    Serial.printf("CMD sent to %s type %s (retry %d)\n", g_pendingCmd.dest.c_str(), g_pendingCmd.type.c_str(), g_pendingCmd.retries);
+    Serial.printf("CMD sent to %s type %s lora=0x%02X (retry %d)\n",
+      g_pendingCmd.dest.c_str(), g_pendingCmd.type.c_str(), (unsigned)loraCmd, g_pendingCmd.retries);
   }
 
   if (g_pendingCmd.retries > CMD_RETRIES) {
@@ -361,6 +412,10 @@ void processLoraReceived() {
         frame.payload_len >= 1 ? frame.payload[0] : -1);
       if (frame.payload_len >= 1 && g_hasPendingCmd && g_pendingCmd.destFactoryId == frame.src) {
         confirmCommand(frame.payload[0] == LORA_ACK_CONFIRMED ? "confirmed" : "failed");
+      } else if (g_hasPendingCmd && frame.payload_len >= 1) {
+        Serial.printf("CMD_ACK ignored: waiting for src=0x%08lX (%s) got src=0x%08lX\n",
+          (unsigned long)g_pendingCmd.destFactoryId, g_pendingCmd.dest.c_str(),
+          (unsigned long)frame.src);
       }
       break;
     }
@@ -386,7 +441,8 @@ void processLoraReceived() {
       if (frame.payload_len >= PUMP_ACTIVITY_PAYLOAD_LEN) {
         PumpActivityPayload p;
         memcpy(&p, frame.payload, PUMP_ACTIVITY_PAYLOAD_LEN);
-        Serial.printf("PUMP_ACTIVITY from %s min=%d\n", pompeId, p.minutes_today);
+        float pressurePsi = (float)p.pressure_centi_psi / 100.0f;
+        Serial.printf("PUMP_ACTIVITY from %s min=%d P=%.2f PSI\n", pompeId, p.minutes_today, pressurePsi);
         uint64_t ts = nowEpochMs();
         char date[11];
         if (!formatIsoDateFromEpochMs(ts, date)) {
@@ -394,7 +450,10 @@ void processLoraReceived() {
         }
         String path = g_gatewayPath + "/pumpActivity/" + String(pompeId) + "/" + String(date);
         Firebase.RTDB.setInt(&fbdo, (path + "/minutes").c_str(), p.minutes_today);
-        if (p.volume_deci_m3) Firebase.RTDB.setFloat(&fbdo, (path + "/volume_m3").c_str(), (float)p.volume_deci_m3 / 10.0f);
+        Firebase.RTDB.setFloat(&fbdo, (path + "/pressurePsi").c_str(), pressurePsi);
+        String stPump = g_gatewayPath + "/status/" + String(pompeId);
+        Firebase.RTDB.setFloat(&fbdo, (stPump + "/pressurePsi").c_str(), pressurePsi);
+        Firebase.RTDB.setDouble(&fbdo, (stPump + "/lastSeen").c_str(), (double)ts);
       }
       break;
     }

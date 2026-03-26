@@ -25,10 +25,14 @@
 #define LORA_TYPE_PUMP_ACTIVITY 0x07
 
 /* CMD (Mère -> Pompe): payload 1 octet */
-#define LORA_CMD_VALVE_CLOSE  0
-#define LORA_CMD_VALVE_OPEN   1
-#define LORA_CMD_PUMP_OFF     2
-#define LORA_CMD_PUMP_ON      3
+#define LORA_CMD_VALVE_CLOSE    0
+#define LORA_CMD_VALVE_OPEN     1
+#define LORA_CMD_PUMP_OFF       2
+#define LORA_CMD_PUMP_ON        3
+#define LORA_CMD_VALVE_A_OPEN   4
+#define LORA_CMD_VALVE_A_CLOSE  5
+#define LORA_CMD_VALVE_B_OPEN   6
+#define LORA_CMD_VALVE_B_CLOSE  7
 
 /* CMD_ACK (Pompe -> Mère): payload 1 octet */
 #define LORA_ACK_FAILED      0
@@ -46,10 +50,10 @@ typedef struct __attribute__((packed)) {
 
 #define SENSOR_DATA_PAYLOAD_LEN 11
 
-/* PUMP_ACTIVITY (Pompe -> Mère): minutes + optionnel volume */
+/* PUMP_ACTIVITY (Pompe -> Mère): minutes + pression (centi-PSI, ex. 1234 = 12,34 PSI) */
 typedef struct __attribute__((packed)) {
   uint16_t minutes_today;
-  uint16_t volume_deci_m3;
+  uint16_t pressure_centi_psi;
 } PumpActivityPayload;
 
 #define PUMP_ACTIVITY_PAYLOAD_LEN 4

@@ -1,6 +1,7 @@
 /**
  * Module Pompe - Réception CMD LoRa, pilotage relais vanne/pompe, envoi CMD_ACK.
  * ID d'usine = 4 derniers octets de la MAC. Failsafe 30 min sans PING/CMD.
+ * Capteur pression 0,5–4,5 V / 150 PSI sur ADC (GPIO7), pont 5 V → 3,3 V.
  */
 #include <Arduino.h>
 #include <esp_wifi.h>
@@ -10,19 +11,43 @@
 #include "lora_protocol.h"
 
 static uint32_t g_myFactoryId = 0;
-static bool g_valveOpen = false;
+static bool g_valveAOpen = false;
+static bool g_valveBOpen = false;
 static bool g_pumpOn = false;
 static unsigned long g_pumpStartMs = 0;
 static uint16_t g_minutesToday = 0;
 static unsigned long g_lastActivitySend = 0;
 static unsigned long g_lastMessageFromMother = 0;
-static const unsigned long ACTIVITY_SEND_INTERVAL_MS = 300000;
+/** Remontée plus fréquente pour afficher rapidement la pression côté site. */
+static const unsigned long ACTIVITY_SEND_INTERVAL_MS = 5000;
 static unsigned long g_lastDisplayUpdate = 0;
 static const unsigned long DISPLAY_UPDATE_INTERVAL_MS = 500;
+static unsigned long g_lastPressureSampleMs = 0;
+static const unsigned long PRESSURE_SAMPLE_INTERVAL_MS = 100;
 static bool g_displayReady = false;
 static uint32_t g_rxCount = 0;
 static float g_lastRSSI = 0;
 static bool g_loraOk = false;
+static float g_pressurePsi = 0.f;
+
+/** ADC mesure la tension après pont : V_adc = V_capteur * (3,3/5). */
+static float adcVoltsToPsi(float v_adc) {
+  float v_sensor = v_adc * (PRESSURE_SENSOR_VMAX / PRESSURE_ADC_VREF);
+  float span = PRESSURE_VOLT_FULL - PRESSURE_VOLT_ZERO;
+  float psi_raw = (v_sensor - PRESSURE_VOLT_ZERO) / span * PRESSURE_PSI_FULL;
+  float psi = (psi_raw - PRESSURE_CAL_ZERO_RAW_PSI) * PRESSURE_CAL_SPAN_SCALE;
+  if (psi < 0.f) psi = 0.f;
+  if (psi > PRESSURE_PSI_FULL) psi = PRESSURE_PSI_FULL;
+  return psi;
+}
+
+static void samplePressurePsi() {
+  uint32_t sum_mv = 0;
+  const int n = 32;
+  for (int i = 0; i < n; i++) sum_mv += analogReadMilliVolts(GPIO_PRESSURE_ADC);
+  float v_adc = (sum_mv / (float)n) / 1000.0f;
+  g_pressurePsi = adcVoltsToPsi(v_adc);
+}
 
 static uint32_t getFactoryIdFromMac() {
   uint8_t mac[6];
@@ -57,19 +82,41 @@ static void updateDisplay() {
   }
 
   display.drawString(0, 36, g_pumpOn ? "Pompe: ACTIVE" : "Pompe: OFF");
-  display.drawString(64, 36, g_valveOpen ? "V: OUV" : "V: FER");
   {
-    char minLine[32];
-    snprintf(minLine, sizeof(minLine), "RX:%lu  Min:%u", (unsigned long)g_rxCount, (unsigned)g_minutesToday);
+    char vline[24];
+    snprintf(vline, sizeof(vline), "A:%s B:%s",
+             g_valveAOpen ? "ON" : "off", g_valveBOpen ? "ON" : "off");
+    display.drawString(64, 36, vline);
+  }
+  {
+    char minLine[40];
+    snprintf(minLine, sizeof(minLine), "P:%.1fPSI RX:%lu M:%u",
+             g_pressurePsi, (unsigned long)g_rxCount, (unsigned)g_minutesToday);
     display.drawString(0, 48, minLine);
   }
   display.display();
 #endif
 }
 
-void setValve(bool open) {
-  g_valveOpen = open;
-  digitalWrite(GPIO_VALVE, open ? HIGH : LOW);
+/** Relais actif bas : vanne ouverte -> LOW, fermée -> HIGH */
+static void setValveA(bool open) {
+  g_valveAOpen = open;
+  digitalWrite(GPIO_VALVE_A, open ? LOW : HIGH);
+  updateDisplay();
+}
+
+static void setValveB(bool open) {
+  g_valveBOpen = open;
+  digitalWrite(GPIO_VALVE_B, open ? LOW : HIGH);
+  updateDisplay();
+}
+
+/** Anciennes commandes 0/1 : les deux vannes ensemble */
+static void setBothValves(bool open) {
+  g_valveAOpen = open;
+  g_valveBOpen = open;
+  digitalWrite(GPIO_VALVE_A, open ? LOW : HIGH);
+  digitalWrite(GPIO_VALVE_B, open ? LOW : HIGH);
   updateDisplay();
 }
 
@@ -80,7 +127,7 @@ void setPump(bool on) {
   }
   g_pumpOn = on;
   if (on) g_pumpStartMs = millis();
-  digitalWrite(GPIO_PUMP, on ? HIGH : LOW);
+  digitalWrite(GPIO_PUMP, on ? LOW : HIGH);
   updateDisplay();
 }
 
@@ -103,7 +150,10 @@ void sendPumpActivityIfDue() {
     g_minutesToday += (uint16_t)(runMs / 60000);
     g_pumpStartMs = millis();
   }
-  PumpActivityPayload p = { g_minutesToday, 0 };
+  samplePressurePsi();
+  uint32_t centi = (uint32_t)(g_pressurePsi * 100.0f + 0.5f);
+  if (centi > 65535U) centi = 65535U;
+  PumpActivityPayload p = { g_minutesToday, (uint16_t)centi };
   uint8_t buf[LORA_MAX_FRAME];
   int len = lora_build_pump_activity(buf, LORA_DEST_BROADCAST, g_myFactoryId, &p);
   if (len > 0) loraHalSend(buf, (size_t)len);
@@ -118,9 +168,14 @@ void setup() {
   heltec_setup();
   g_displayReady = true;
 
-  pinMode(GPIO_VALVE, OUTPUT);
+  pinMode(GPIO_VALVE_A, OUTPUT);
+  pinMode(GPIO_VALVE_B, OUTPUT);
   pinMode(GPIO_PUMP, OUTPUT);
-  setValve(false);
+  pinMode(GPIO_PRESSURE_ADC, INPUT);
+  analogReadResolution(12);
+  analogSetAttenuation(ADC_11db);
+  Serial.printf("Pressure ADC: GPIO %d (ADC1_CH6, board pin 18)\n", GPIO_PRESSURE_ADC);
+  setBothValves(false);
   setPump(false);
 
   g_myFactoryId = getFactoryIdFromMac();
@@ -132,12 +187,20 @@ void setup() {
   loraHalInit(LORA_BAND);
   // Check if LoRa initialized (will print errors if not)
   g_loraOk = true;  // lora_hal prints errors internally
+  // Force un premier envoi pression dès le boot (sinon attente de l'intervalle).
+  g_lastActivitySend = millis() - ACTIVITY_SEND_INTERVAL_MS;
+  sendPumpActivityIfDue();
   updateDisplay();
   Serial.printf("Module Pompe OK factoryId=0x%08lX\n", (unsigned long)g_myFactoryId);
 }
 
 void loop() {
   heltec_loop();
+
+  if (g_lastPressureSampleMs == 0 || (millis() - g_lastPressureSampleMs >= PRESSURE_SAMPLE_INTERVAL_MS)) {
+    g_lastPressureSampleMs = millis();
+    samplePressurePsi();
+  }
 
   if (g_pumpOn && (millis() - g_lastMessageFromMother >= FAILSAFE_NO_PING_MS)) {
     Serial.println("Failsafe: no ping from Mother, pump OFF");
@@ -193,11 +256,42 @@ void loop() {
   Serial.printf("CMD 0x%02X from 0x%08lX\n", cmd, (unsigned long)frame.src);
   bool ok = true;
   switch (cmd) {
-    case LORA_CMD_VALVE_CLOSE: setValve(false); Serial.println("-> VALVE CLOSE"); break;
-    case LORA_CMD_VALVE_OPEN:  setValve(true);  Serial.println("-> VALVE OPEN"); break;
-    case LORA_CMD_PUMP_OFF:    setPump(false);  Serial.println("-> PUMP OFF"); break;
-    case LORA_CMD_PUMP_ON:    setPump(true);   Serial.println("-> PUMP ON"); break;
-    default: ok = false; Serial.println("-> UNKNOWN CMD"); break;
+    case LORA_CMD_VALVE_CLOSE:
+      setBothValves(false);
+      Serial.println("-> VALVE CLOSE (A+B)");
+      break;
+    case LORA_CMD_VALVE_OPEN:
+      setBothValves(true);
+      Serial.println("-> VALVE OPEN (A+B)");
+      break;
+    case LORA_CMD_VALVE_A_CLOSE:
+      setValveA(false);
+      Serial.println("-> VALVE A CLOSE");
+      break;
+    case LORA_CMD_VALVE_A_OPEN:
+      setValveA(true);
+      Serial.println("-> VALVE A OPEN");
+      break;
+    case LORA_CMD_VALVE_B_CLOSE:
+      setValveB(false);
+      Serial.println("-> VALVE B CLOSE");
+      break;
+    case LORA_CMD_VALVE_B_OPEN:
+      setValveB(true);
+      Serial.println("-> VALVE B OPEN");
+      break;
+    case LORA_CMD_PUMP_OFF:
+      setPump(false);
+      Serial.println("-> PUMP OFF");
+      break;
+    case LORA_CMD_PUMP_ON:
+      setPump(true);
+      Serial.println("-> PUMP ON");
+      break;
+    default:
+      ok = false;
+      Serial.println("-> UNKNOWN CMD");
+      break;
   }
   sendCmdAck(ok ? LORA_ACK_CONFIRMED : LORA_ACK_FAILED);
   Serial.printf("ACK sent: %s\n", ok ? "CONFIRMED" : "FAILED");

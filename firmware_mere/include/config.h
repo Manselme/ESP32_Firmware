@@ -12,7 +12,7 @@
 
 #define LORA_BAND               868E6
 
-#define CMD_RETRIES             3
+#define CMD_RETRIES             12
 #define CMD_RETRY_MS            1000
 #define PING_INTERVAL_MS        (5 * 60 * 1000)
 #define MAX_PUMPS_ON            8
